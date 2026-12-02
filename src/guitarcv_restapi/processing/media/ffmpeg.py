@@ -1,5 +1,12 @@
 from pathlib import Path
+
 import subprocess
+import logging
+
+from guitarcv_restapi.core.config import settings
+
+
+logger = logging.getLogger(__name__)
 
 
 class FFmpegProcessor:
@@ -34,6 +41,13 @@ class FFmpegProcessor:
         output_path: Path,
         target_format: str = "mp4",
     ) -> Path:
+        if settings.debug:
+            logger.info(
+                f"Normalizing video: {input_path} -> {output_path} "
+                f"(format={target_format}, codec={self.video_codec}, fps={self.fps}, "
+                f"max_dimension={self.max_dimension}, strip_audio={self.strip_audio})"
+            )
+
         if not input_path.exists():
             raise FileNotFoundError(f"Input video not found: {input_path}")
 
@@ -42,6 +56,14 @@ class FFmpegProcessor:
             raise ValueError("target_format must not be empty")
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        video_filter = (
+            f"fps={self.fps},"
+            f"scale='min({self.max_dimension},iw)':"
+            f"'min({self.max_dimension},ih)':"
+            "force_original_aspect_ratio=decrease:"
+            "force_divisible_by=2"
+        )
 
         command = [
             self.executable,
@@ -53,9 +75,7 @@ class FFmpegProcessor:
             "-pix_fmt",
             "yuv420p",
             "-vf",
-            f"fps={self.fps},scale=min({self.max_dimension},iw):min({self.max_dimension},ih):force_original_aspect_ratio=decrease:force_divisible_by=2",
-            "-r",
-            str(self.fps),
+            video_filter,
         ]
 
         if container == "mp4":
@@ -68,9 +88,12 @@ class FFmpegProcessor:
 
         command.extend(["-map_metadata", "-1", "-f", container, str(output_path)])
 
+        if settings.debug:
+            logger.info(f"Running FFmpeg command: {' '.join(command)}")
+
         result = subprocess.run(
             command,
-            capture_output=True,
+            capture_output=False,
             text=True,
             timeout=self.timeout_seconds,
             check=False,
@@ -79,5 +102,8 @@ class FFmpegProcessor:
         if result.returncode != 0 or not output_path.exists():
             stderr = result.stderr.strip() or "unknown ffmpeg error"
             raise RuntimeError(f"FFmpeg normalization failed: {stderr}")
+
+        if settings.debug:
+            logger.info(f"Video normalized successfully: {output_path}")
 
         return output_path

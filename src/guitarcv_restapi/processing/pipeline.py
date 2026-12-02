@@ -13,7 +13,7 @@ class ConversionPipeline:
         ffmpeg_processor: FFmpegProcessor | None = None,
         normalize_video: bool = False,
         normalized_video_extension: str = ".mp4",
-    ) -> None:
+    ):
         if normalize_video and ffmpeg_processor is None:
             raise ValueError("ffmpeg_processor is required when normalization is enabled")
 

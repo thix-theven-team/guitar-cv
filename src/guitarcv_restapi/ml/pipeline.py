@@ -364,7 +364,7 @@ class MLPipeline:
 
                     timings["video_writing"] += time.perf_counter() - measure
 
-                if frame_idx % 150 == 0 and settings.debug:
+                if frame_idx % 50 == 0 and settings.debug:
                     logger.info(f"[{t:.1f}s] frame {frame_idx}/{total} | guitar: {guitar_name} | candidates: {len(presses)}")
                     logger.info("timings: %s", {k: round(v, 3) for k, v in timings.items()})
                 frame_idx += 1
