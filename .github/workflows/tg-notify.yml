@@ -1,0 +1,66 @@
+
+name: Telegram GitHub Notifications
+
+on:
+  push:
+    branches: ["**"]
+  create:
+  pull_request:
+    types: [opened, closed, reopened, ready_for_review]
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send Telegram notification
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          EVENT_FILE="$GITHUB_EVENT_PATH"
+
+          case "$EVENT_NAME" in
+            push)
+              BRANCH=$(jq -r '.ref | split("/") | last' "$EVENT_FILE")
+              COUNT=$(jq '.commits | length' "$EVENT_FILE")
+              MESSAGE=$(jq -r '.head_commit.message // "No commit message"' "$EVENT_FILE")
+
+              TEXT="🚀 New push to $REPOSITORY
+          Branch: $BRANCH
+          Author: $ACTOR
+          Commits: $COUNT
+          Latest commit: $MESSAGE"
+              ;;
+
+            create)
+              REF=$(jq -r '.ref' "$EVENT_FILE")
+              TYPE=$(jq -r '.ref_type' "$EVENT_FILE")
+
+              TEXT="🌱 New $TYPE created
+          Repository: $REPOSITORY
+          Name: $REF
+          Created by: $ACTOR"
+              ;;
+
+            pull_request)
+              ACTION=$(jq -r '.action' "$EVENT_FILE")
+              NUMBER=$(jq -r '.pull_request.number' "$EVENT_FILE")
+              TITLE=$(jq -r '.pull_request.title' "$EVENT_FILE")
+              URL=$(jq -r '.pull_request.html_url' "$EVENT_FILE")
+
+              TEXT="🔀 Pull request $ACTION
+          Repository: $REPOSITORY
+          PR: #$NUMBER - $TITLE
+          By: $ACTOR
+          $URL"
+              ;;
+          esac
+
+          curl -sS -X POST \
+            "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${CHAT_ID}" \
+            --data-urlencode "text=${TEXT}"
