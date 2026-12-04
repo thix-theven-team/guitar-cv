@@ -13,6 +13,11 @@ def transform_points(M, pts):
     return cv2.perspectiveTransform(arr, M).reshape(-1, 2)
 
 
+def median_smooth_point(history, point):
+    history.append(np.asarray(point, dtype=np.float32))
+    return np.median(np.asarray(history), axis=0)
+
+
 def expand_bbox(xyxy, pad, w, h):
     x1, y1, x2, y2 = xyxy
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
