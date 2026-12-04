@@ -10,7 +10,7 @@ from guitarcv_restapi.ml.processing.fret import (
 )
 
 from guitarcv_restapi.ml.utils import (
-    put_ascii, transform_points, expand_bbox
+    put_ascii, transform_points, expand_bbox, median_smooth_point
 )
 
 from guitarcv_restapi.core import settings
@@ -27,7 +27,6 @@ import numpy as np
 
 
 logger = logging.getLogger(__name__)
-
 
 class MLPipeline:
     model_store: ModelStore
@@ -225,21 +224,29 @@ class MLPipeline:
     
                 # --- 4) ПАЛЬЦЫ: MediaPipe на кропе руки -> глобальные координаты -> (струна, лад) ---
                 measure = time.perf_counter()
-
                 fingers, presses, crop_vis = [], set(), None
+                landmarks_found = False
+
+                # Динамический MAX_FRET по классу гитары (с защитой от None)
+                MAX_FRET_BY_CLASS = {
+                    "Acoustic_guitar": 20,
+                    "Electric_guitar": 24,
+                    "Bass_guitar": 24,
+                }
+                max_fret = MAX_FRET_BY_CLASS.get(guitar_name, 24) if guitar_name else 24
+
                 if hand_box is not None:
                     bx1, by1, bx2, by2 = expand_bbox(hand_box, settings.ml_pipeline_settings.hand_pad, width, height)
                     crop = frame[by1:by2, bx1:bx2]
-
                     if crop.size and crop.shape[0] >= 40 and crop.shape[1] >= 40:
                         lms, crop_vis = finger_tracker.process(crop, int(t * 1000))
-
                         if lms is not None:
+                            landmarks_found = True
                             ch, cw = crop.shape[:2]
                             for fname, lid in settings.ml_pipeline_settings.fingertips.items():
                                 lm = lms[lid]
                                 gx, gy = bx1 + lm.x * cw, by1 + lm.y * ch   # кроп -> полный кадр
-
+                                xy_s = median_smooth_point(smooth[fname], (gx, gy))
                                 rec = {
                                     "finger": fname,
                                     "landmark_id": lid,
@@ -251,33 +258,31 @@ class MLPipeline:
                                     "on_fretboard": False,
                                     "press_candidate": False
                                 }
-
                                 if fb is not None:
-                                    uv = transform_points(fb["H"], [(gx, gy)])[0]
-                                    smooth[fname].append(uv)
-                                    uv_s = np.median(np.array(smooth[fname]), axis=0)
+                                    uv_s = transform_points(fb["H"], [xy_s])[0]
                                     rec["rect_xy"] = [round(float(uv_s[0]), 1), round(float(uv_s[1]), 1)]
                                     loc = locate_on_fretboard(uv_s, fb, n_strings, strings_map)
-
                                     if loc:
-                                        rec.update(string=loc["string"], fret=loc["fret"], on_fretboard=True)
+                                        fret, string = loc["fret"], loc["string"]
+                                        if not (0 <= fret <= max_fret):
+                                            fingers.append(rec)
+                                            color = settings.ml_pipeline_settings.finger_colors[fname]
+                                            cv2.circle(annotated, (int(gx), int(gy)), 5, color, -1)
+                                            continue
+                                        rec.update(string=string, fret=fret, on_fretboard=True)
                                         if fname in settings.ml_pipeline_settings.press_fingers:
                                             rec["press_candidate"] = True
-                                            presses.add((loc["string"], loc["fret"]))
+                                            presses.add((string, fret))
                                 fingers.append(rec)
-
                                 color = settings.ml_pipeline_settings.finger_colors[fname]
                                 label = f"s{rec['string']}f{rec['fret']}" if rec["string"] else fname
                                 cv2.circle(annotated, (int(gx), int(gy)), 5, color, -1)
                                 put_ascii(annotated, label, (int(gx) + 6, int(gy) - 6), 0.5, color)
                                 put_ascii(crop_vis, label, (int(lm.x * cw) + 4, int(lm.y * ch) - 4), 0.45, color)
+                if not landmarks_found:
+                    for history in smooth.values():
+                        history.clear()
 
-                        else:
-                            for d in smooth.values():
-                                d.clear()
-                else:
-                    for d in smooth.values():
-                        d.clear()
                 tracker.update(t, presses)
                 timings["tracker_update"] += time.perf_counter() - measure
 

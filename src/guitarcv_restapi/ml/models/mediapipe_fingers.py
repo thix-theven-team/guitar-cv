@@ -34,7 +34,7 @@ class MediaPipeFingers:
 
             self._hands = mp_hands.Hands(
                 static_image_mode=False, max_num_hands=1, model_complexity=1,
-                min_detection_confidence=0.5, min_tracking_confidence=0.5)
+                min_detection_confidence=0.6, min_tracking_confidence=0.7)
 
             self._draw = mp.solutions.drawing_utils
             self._styles = mp.solutions.drawing_styles
@@ -50,9 +50,9 @@ class MediaPipeFingers:
                 base_options=mp.tasks.BaseOptions(model_asset_path=model_path),
                 running_mode=mp.tasks.vision.RunningMode.VIDEO,
                 num_hands=1,
-                min_hand_detection_confidence=0.5,
-                min_hand_presence_confidence=0.5,
-                min_tracking_confidence=0.5)
+                min_hand_detection_confidence=0.6,
+                min_hand_presence_confidence=0.6,
+                min_tracking_confidence=0.7)
 
             self._landmarker = mp.tasks.vision.HandLandmarker.create_from_options(options)
             self.mode = "tasks"
