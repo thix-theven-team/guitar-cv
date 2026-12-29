@@ -1,3 +1,5 @@
+import math
+
 import cv2
 import numpy as np
 
@@ -24,3 +26,9 @@ def expand_bbox(xyxy, pad, w, h):
     bw, bh = (x2 - x1) * pad, (y2 - y1) * pad
     return (max(0, int(cx - bw / 2)), max(0, int(cy - bh / 2)),
             min(w, int(cx + bw / 2)), min(h, int(cy + bh / 2)))
+
+
+def frames_for_duration(seconds: float, fps: float) -> int:
+    """Count frame timestamps in [0, seconds) at the source frame rate."""
+    count = int(seconds * fps)
+    return count + int(count / fps < seconds)

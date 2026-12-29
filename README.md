@@ -22,7 +22,7 @@ py -3.12 -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
-**Linux:**
+**Linux и macOS**
 
 ```bash
 python3.12 -m venv .venv
@@ -73,23 +73,81 @@ Copy-Item config.json.example config.json
 
 ## Запуск ML-пайплайна отдельно
 
-Для проверки ML-части без запуска REST API:
+Поместите собственное видео в `data/videos/` (создайте папку при первом
+запуске) или передайте путь к нему. Для короткого имени приоритет имеет
+файл в текущем каталоге. Если его там нет, команда ищет в `data/videos/`.
+Пример запуска из корня проекта
 
 ```bash
-python -m guitarcv_restapi.cv_test path/to/video.mp4
+.venv/bin/python run_ml.py test5.mp4
 ```
 
-При необходимости можно указать директорию для результатов:
+После успешного инференса автоматически запускается визуализатор
+`visualize_pipeline_result.py`. По умолчанию он сохраняет результат без открытия окна.
+Для каждого запуска создаётся каталог `outputs/<имя видео>/<дата-время>/`.
+Путь выводится в начале обработки. В активированном окружении доступны также
+`python run_ml.py` и `python -m guitarcv_restapi.cv_test` с теми же аргументами.
 
 ```bash
-python -m guitarcv_restapi.cv_test path/to/video.mp4 --output-dir ./data/tmp/cv-test
+# Быстрая проверка первых 2,5 секунды с сохранением каждого десятого кадра
+python run_ml.py test5.mp4 -n 2.5 --snapshot-every 10 -o outputs/demo
+
+# Повторно нарисовать сетку без загрузки моделей и показать результат
+python run_ml.py --visualize-only outputs/demo --show
+
+# Только инференс
+python run_ml.py test5.mp4 --no-visualize
+
+python run_ml.py --help
 ```
 
-Результаты обработки:
+После установки через `pip install -e ".[dev]"` в активном окружении
+доступны команды
 
-- `annotated.avi` — видео с визуализацией результатов распознавания.
-- `frames.jsonl` — информация об обработанных кадрах.
-- `summary.json` — итоговые результаты распознавания, включая обнаруженные ноты и их временные интервалы.
+```bash
+guitarcv-ml test5.mp4 -n 5 -o outputs/demo
+guitarcv-render --help
+guitarcv-replay outputs/demo/frames.jsonl --summary outputs/demo/summary.json
+guitarcv-postprocess --jsonl outputs/demo/frames.jsonl --summary outputs/demo/summary.json
+```
+
+Параметр `-n` (`--max-seconds`) задаёт длительность в секундах. Для лимита в кадрах используйте `--max-frames` вместо `-n`.
+
+При явном выборе каталога через `-o` одноимённые результаты перезаписываются.
+Если исходное видео переместили, передайте новый путь перед `--visualize-only`.
+Повторная визуализация читает `frames.jsonl` и путь к видео из `summary.json`.
+Для дополнительных настроек сетки используйте `python scripts/visualize_pipeline_result.py --help`.
+
+| Файл | Содержимое |
+|---|---|
+| `fret_check.avi` | Итоговая визуализация грифа и пальцев |
+| `fret_check.report.json` | Статистика геометрии |
+| `frames.jsonl` | Покадровые наблюдения |
+| `summary.json` | События нажатий и параметры обработки |
+| `annotated.avi` | Отладочное видео при включённом `create_debug_artifacts` |
+| `snapshots/` | PNG при указании `--snapshot-every` |
+
+Визуализатор читает `frames.jsonl` последовательно. Номера кадров должны
+возрастать, пропуски допускаются. Полная история ориентиров кисти и порожков
+в оперативной памяти не хранится.
+
+### Экспериментальное распознавание баррэ
+
+```bash
+python run_ml.py test5.mp4 -n 10 --barre --adaptive-pose 3
+```
+
+Опция `--barre` по умолчанию выключена. Она использует имеющиеся ориентиры
+MediaPipe. Если оба межфаланговых угла указательного пальца не меньше 155°,
+две крайние фаланги пересекают минимум три струны поперёк грифа и остаются
+в одном ладу, появляются дополнительные кандидаты на нажатие. Без трёхмерных
+ориентиров сохраняется обычная оценка по кончику. Положение пальца над
+струнами само по себе не гарантирует физического контакта.
+
+Проверяйте отметки `barre?` в видео, `fingers[].barre_strings` в кадре
+и число таких кадров `barre_candidate_frames` в `summary.json`.
+Трекер подтверждает каждую струну отдельно. Для сравнения двух режимов
+на одной записи см. [повторный расчёт](docs/fret-geometry.md).
 
 ## Запуск REST API
 

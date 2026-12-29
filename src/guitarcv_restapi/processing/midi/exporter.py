@@ -50,10 +50,9 @@ class MidiExporter:
                 f"Invalid fret_number {note.fret_number}; must be >= 0."
             )
 
-        open_pitch = self.options.open_string_midi_notes[
-            note.string_number - 1
-        ]
-        pitch = open_pitch + note.fret_number
+        pitch = note.midi_note
+        if pitch is None:
+            pitch = self.options.open_string_midi_notes[note.string_number - 1] + note.fret_number
         if not (0 <= pitch <= 127):
             raise ValueError(
                 f"Computed MIDI pitch {pitch} is out of range 0..127."

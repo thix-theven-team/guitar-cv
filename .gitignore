@@ -101,3 +101,22 @@ ehthumbs.db
 *.jsonl
 config.json
 /data/
+
+# Local ML runs, media and new checkpoints
+/outputs/
+*.mp4
+*.webm
+*.avi
+*.mov
+*.mid
+*.midi
+*.pt
+*.onnx
+/runs/
+
+# Local settings and test caches
+.env.*
+!.env.example
+.pytest_cache/
+.ruff_cache/
+*.sqlite3

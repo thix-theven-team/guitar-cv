@@ -25,3 +25,12 @@ data/
 Thumbs.db
 tests/
 docs/
+outputs/
+runs/
+scripts/
+*.mp4
+*.webm
+*.mov
+*.avi
+*.mid
+*.midi

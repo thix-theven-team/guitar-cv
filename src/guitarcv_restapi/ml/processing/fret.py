@@ -1,45 +1,63 @@
-import cv2
 import numpy as np
 
+
 from guitarcv_restapi.core import settings
-from guitarcv_restapi.ml.utils import (
-    transform_points
+from guitarcv_restapi.ml.processing.fret_geometry import (
+    FALLBACK_KEYPOINT_CONF,
+    Fret,
+    FretboardTracker,
+    FretGeometryConfig,
+    build_fretboard_model,
 )
 
 
+
 def extract_fret_wires(res, pose_conf, kp_conf):
-    """Из pose-результата: список ладов {top, bottom, mid, conf}.
-    K>=2 keypoints: берём крайние по Y как концы проволоки.
-    K==1 или низкая уверенность keypoints: fallback на вертикальные границы бокса."""
+    """Select visible endpoints along the dominant axis, including horizontal wires.
+
+    Mark vertical box estimates as fallback when fewer than two keypoints pass.
+    """
     wires = []
     if res.keypoints is None or res.boxes is None or len(res.boxes) == 0:
         return wires
     kxy = res.keypoints.xy.cpu().numpy()                     # (N, K, 2)
     kconf = res.keypoints.conf
     kconf = kconf.cpu().numpy() if kconf is not None else np.ones(kxy.shape[:2])
+    boxes_xyxy = res.boxes.xyxy.cpu().numpy()
     for i in range(len(res.boxes)):
-        if float(res.boxes.conf[i]) < pose_conf:
+        box_conf = float(res.boxes.conf[i])
+        if box_conf < pose_conf:
             continue
-        pts = kxy[i]
-        good = pts[kconf[i] >= kp_conf]
+        pts, confs = kxy[i], kconf[i]
+        good = np.flatnonzero(confs >= kp_conf)
+        fallback = False
         if len(good) >= 2:
-            top = good[np.argmin(good[:, 1])]
-            bot = good[np.argmax(good[:, 1])]
+            axis = int(np.argmax(np.ptp(pts[good], axis=0)))
+            top_i = good[np.argmin(pts[good, axis])]
+            bot_i = good[np.argmax(pts[good, axis])]
+            top, bot = pts[top_i], pts[bot_i]
+            top_conf, bot_conf = float(confs[top_i]), float(confs[bot_i])
         else:
-            x1, y1, x2, y2 = res.boxes.xyxy[i].cpu().numpy()
+            x1, y1, x2, y2 = boxes_xyxy[i]
             cx = (x1 + x2) / 2
             top, bot = np.array([cx, y1]), np.array([cx, y2])
+            top_conf = bot_conf = FALLBACK_KEYPOINT_CONF
+            fallback = True
         if np.linalg.norm(bot - top) < 5:
             continue
         wires.append({"top": top.astype(float), "bottom": bot.astype(float),
                       "mid": ((top + bot) / 2).astype(float),
-                      "conf": round(float(res.boxes.conf[i]), 3)})
+                      "conf": round(box_conf, 3),
+                      "top_conf": top_conf, "bottom_conf": bot_conf,
+                      "fallback": fallback})
     return wires
+
 
 
 def sort_wires_nut_first(wires, nut_side_fallback="right"):
     """Сортировка вдоль оси грифа (PCA) + определение стороны порожка:
-    у головки грифа промежутки между ладами БОЛЬШЕ (мензура, 2^(-1/12))."""
+    у головки грифа промежутки между ладами БОЛЬШЕ (мензура, 2^(-1/12)).
+    Оставлена для совместимости: build_fretboard теперь сортирует сам."""
     if len(wires) < 2:
         return wires
     mids = np.array([w["mid"] for w in wires])
@@ -61,33 +79,73 @@ def sort_wires_nut_first(wires, nut_side_fallback="right"):
     return wires
 
 
+
+def get_fret_config(
+    rect_h=settings.ml_pipeline_settings.rect_h,
+    first_is_nut=settings.ml_pipeline_settings.first_wire_is_nut,
+):
+    """Конфиг геометрии из settings.ml_pipeline_settings.fret. Параметры со значением None
+    берутся по умолчанию, а rect_h, first_is_nut, nut_side, min_confidence и
+    min_keypoint_visibility — из общих настроек (rect_h, first_wire_is_nut,
+    nut_side_fallback, pose_conf, kp_conf)."""
+    ml = settings.ml_pipeline_settings
+    fret = ml.fret
+    derived = {
+        "rect_h": float(rect_h),
+        "first_is_nut": bool(first_is_nut),
+        "nut_side": ml.nut_side_fallback,
+        "min_confidence": float(ml.pose_conf),
+        "min_keypoint_visibility": float(ml.kp_conf),
+    }
+    overrides = {k: v for k, v in derived.items() if getattr(fret, k) is None}
+    return FretGeometryConfig.from_settings(fret, **overrides)
+
+
+
+def make_fretboard_tracker():
+    return FretboardTracker(get_fret_config())
+
+
+
+def wires_to_frets(wires):
+    return [
+        Fret(
+            left_point=np.asarray(w["top"], dtype=float),
+            right_point=np.asarray(w["bottom"], dtype=float),
+            confidence=float(w.get("conf", 1.0)),
+            visibility=(float(w.get("top_conf", 1.0)), float(w.get("bottom_conf", 1.0))),
+            fallback=bool(w.get("fallback", False)),
+        )
+        for w in wires
+    ]
+
+
+
 def build_fretboard(
     wires,
     rect_h=settings.ml_pipeline_settings.rect_h,
-    first_is_nut=settings.ml_pipeline_settings.first_wire_is_nut
+    first_is_nut=settings.ml_pipeline_settings.first_wire_is_nut,
+    nut_hint=None,
+    prior=None,
 ):
-    """Гомография квада (крайние лады) -> прямоугольник; границы ладов в rect-пространстве."""
-    if len(wires) < 2:
-        return None
-    src = np.array([wires[0]["top"], wires[-1]["top"],
-                    wires[-1]["bottom"], wires[0]["bottom"]], dtype=np.float32)
-    rect_w = max(64.0, float(np.linalg.norm(wires[-1]["mid"] - wires[0]["mid"])))
-    dst = np.array([[0, 0], [rect_w, 0], [rect_w, rect_h], [0, rect_h]], dtype=np.float32)
-    H = cv2.getPerspectiveTransform(src, dst)
-    Hinv = np.linalg.inv(H)
-    u = transform_points(H, [w["mid"] for w in wires])[:, 0]
-    u = np.maximum.accumulate(u)                 # защита от локальных перестановок из-за дрожания
-    gaps = np.diff(u)
-    if len(gaps) == 0 or np.median(gaps) <= 1e-3:
-        return None
-    if first_is_nut:
-        bounds = list(u)                         # wires[0] — порожек
-    else:
-        nut_u = u[0] - gaps[0] * (2 ** (1 / 12))  # экстраполяция порожка по мензуре
-        bounds = [nut_u] + list(u)
-    bounds.append(bounds[-1] + (bounds[-1] - bounds[-2]) * (2 ** (-1 / 12)))  # последний лад
-    return {"H": H, "Hinv": Hinv, "w": rect_w, "h": float(rect_h),
-            "u": u, "bounds": np.array(bounds)}
+    """Робастная модель грифа по ладам. Возвращает dict с теми же ключами, что и раньше
+    (H, Hinv, w, h, u, bounds), плюс wires / rejected / quality / fret_numbers.
+    nut_hint — положение нулевого порожка (2 точки в кадре) из FretboardTracker.nut_hint:
+    по нему нумерация ладов привязывается к nut и не «прыгает» при пропажах порожков.
+    prior — предыдущая модель трекера (FretboardTracker.prior): проверяется на новых детекциях
+    раньше перебора гипотез, чтобы плотность сетки не «скакала».
+    None — если надёжную модель построить не удалось (используется кэш трекера)."""
+    cfg = get_fret_config(rect_h, first_is_nut)
+    return build_fretboard_model(wires_to_frets(wires), cfg, nut_hint, prior)
+
+
+
+def string_positions(h, n_strings, margin=0.05):
+    """v-координаты струн в rect-пространстве: от margin до 1-margin ширины грифа."""
+    if n_strings < 2:
+        return np.array([h / 2.0])
+    return h * np.linspace(margin, 1.0 - margin, n_strings)
+
 
 
 def locate_on_fretboard(rect_xy, fb, n_strings, strings_map):
@@ -99,8 +157,9 @@ def locate_on_fretboard(rect_xy, fb, n_strings, strings_map):
     b = fb["bounds"]
     if u < b[0] or u >= b[-1]:
         return None
-    fret = int(np.searchsorted(b, u, side="right"))      # лад 1..len(b)-1
-    row = int(np.clip(v, 0, h - 1e-6) // (h / n_strings))
+    fret = int(np.searchsorted(b, u, side="right"))      # лад 1..len(b)-1 (номер абсолютный)
+    row = int(np.argmin(np.abs(string_positions(h, n_strings, fb.get("string_margin", 0.05)) - v)))
     row = min(max(row, 0), n_strings - 1)
+
 
     return {"string": int(strings_map[row]), "fret": fret}

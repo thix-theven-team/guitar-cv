@@ -29,6 +29,8 @@ class MediaPipeFingers:
 
     def __init__(self, model_path="hand_landmarker.task"):
         self._last_ts = -1
+        self.world = None
+        self.handedness = None
         try:
             mp_hands = mp.solutions.hands
 
@@ -59,9 +61,11 @@ class MediaPipeFingers:
 
         logger.info(f"MediaPipe backend: {self.mode}")
 
-    def process(self, crop_bgr, timestamp_ms):
+    def process(self, crop_bgr, timestamp_ms, *, draw: bool = True):
+        self.world = None
+        self.handedness = None
         rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
-        annotated = crop_bgr.copy()
+        annotated = crop_bgr.copy() if draw else None
 
         if self.mode == "legacy":
             rgb.flags.writeable = False
@@ -69,10 +73,16 @@ class MediaPipeFingers:
 
             if res.multi_hand_landmarks:
                 hl = res.multi_hand_landmarks[0]
-                self._draw.draw_landmarks(
-                    annotated, hl, self._connections,
-                    self._styles.get_default_hand_landmarks_style(),
-                    self._styles.get_default_hand_connections_style())
+                if res.multi_hand_world_landmarks:
+                    self.world = self._xyz(res.multi_hand_world_landmarks[0].landmark)
+                if res.multi_handedness:
+                    category = res.multi_handedness[0].classification[0]
+                    self.handedness = {"label": category.label, "score": float(category.score)}
+                if draw:
+                    self._draw.draw_landmarks(
+                        annotated, hl, self._connections,
+                        self._styles.get_default_hand_landmarks_style(),
+                        self._styles.get_default_hand_connections_style())
                 return hl.landmark, annotated
 
             return None, annotated
@@ -84,11 +94,22 @@ class MediaPipeFingers:
         res = self._landmarker.detect_for_video(mp_img, ts)
 
         if res.hand_landmarks:
+            if res.hand_world_landmarks:
+                self.world = self._xyz(res.hand_world_landmarks[0])
+            if res.handedness and res.handedness[0]:
+                category = res.handedness[0][0]
+                self.handedness = {"label": category.category_name, "score": float(category.score)}
             lms = res.hand_landmarks[0]                        # 21 NormalizedLandmark
-            self._draw_skeleton(annotated, lms)
+            if draw:
+                self._draw_skeleton(annotated, lms)
             return lms, annotated
 
         return None, annotated
+
+    @staticmethod
+    def _xyz(landmarks):
+        xyz = np.array([[p.x, p.y, p.z] for p in landmarks])
+        return xyz.tolist() if np.isfinite(xyz).all() else None
 
     def _draw_skeleton(self, img, lms):
         h, w = img.shape[:2]

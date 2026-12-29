@@ -37,9 +37,6 @@ class RealMLAdapter(MLAdapter):
         models_dir: Path,
         mediapipe_model_path: Path,
     ) -> None:
-        from guitarcv_restapi.ml.models import ModelStore
-        from guitarcv_restapi.ml.pipeline import MLPipeline
-
         models_dir = Path(models_dir)
         model_paths = {
             name: models_dir / filename
@@ -51,6 +48,9 @@ class RealMLAdapter(MLAdapter):
         if missing_models:
             missing = ", ".join(str(path) for path in missing_models)
             raise FileNotFoundError(f"Required ML model file(s) not found: {missing}")
+
+        from guitarcv_restapi.ml.models import ModelStore
+        from guitarcv_restapi.ml.pipeline import MLPipeline
 
         model_store = ModelStore(
             hand_model_path=str(model_paths["hand"]),

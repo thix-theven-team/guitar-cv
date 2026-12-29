@@ -17,6 +17,12 @@ dependencies = [
     "mido"
 ]
 
+[project.scripts]
+guitarcv-ml = "guitarcv_restapi.cv_test:main"
+guitarcv-render = "guitarcv_restapi.ml.visualize_pipeline_result:main"
+guitarcv-postprocess = "guitarcv_restapi.ml.postprocess_results:main"
+guitarcv-replay = "guitarcv_restapi.ml.replay:main"
+
 [project.optional-dependencies]
 dev = [
     "flake8>=6.0",
